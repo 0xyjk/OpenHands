@@ -4,6 +4,7 @@ import {
   getConversationState,
   setConversationState,
 } from "#/utils/conversation-local-storage";
+import { stripBasePath } from "#/utils/base-path";
 
 export type ConversationTab =
   | "editor"
@@ -71,7 +72,9 @@ const getConversationIdFromLocation = (): string | null => {
     return null;
   }
 
-  const match = window.location.pathname.match(/\/conversations\/([^/]+)/);
+  const match = stripBasePath(window.location.pathname).match(
+    /\/conversations\/([^/]+)/,
+  );
   return match ? match[1] : null;
 };
 

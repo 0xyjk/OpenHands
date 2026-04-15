@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { openHands } from "#/api/open-hands-axios";
 import { handleCaptureConsent } from "#/utils/handle-capture-consent";
 import { useTracking } from "#/hooks/use-tracking";
+import { withBasePath } from "#/utils/base-path";
 
 interface AcceptTosVariables {
   redirectUrl: string;
@@ -48,7 +49,7 @@ export const useAcceptTos = () => {
       }
     },
     onError: () => {
-      window.location.href = "/";
+      window.location.href = withBasePath("/");
     },
   });
 };

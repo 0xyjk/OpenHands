@@ -20,6 +20,7 @@ import {
   renderConversationFinishedToast,
 } from "#/components/shared/conversation-toast";
 import { Provider } from "#/types/settings";
+import { getSocketIoPath } from "#/utils/base-path";
 
 interface ConversationSocket {
   socket: Socket;
@@ -205,7 +206,7 @@ export function ConversationSubscriptionsProvider({
         // Create socket connection
         const socket = io(baseUrl, {
           transports: ["websocket"],
-          path: socketPath ?? "/socket.io",
+          path: socketPath ?? getSocketIoPath(),
           query: {
             conversation_id: conversationId,
             session_api_key: sessionApiKey,

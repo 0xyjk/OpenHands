@@ -30,6 +30,7 @@ const unpackClientDirectory = async () => {
 
 export default {
   appDirectory: "src",
+  basename: "/",
   buildEnd: unpackClientDirectory,
   ssr: false,
 } satisfies Config;

@@ -2,14 +2,53 @@ import { describe, expect, it, vi, beforeEach, afterEach, Mock } from "vitest";
 import axios from "axios";
 import V1ConversationService from "#/api/conversation-service/v1-conversation-service.api";
 
-const { mockGet } = vi.hoisted(() => ({ mockGet: vi.fn() }));
+const { mockGet, mockPost } = vi.hoisted(() => ({
+  mockGet: vi.fn(),
+  mockPost: vi.fn(),
+}));
 vi.mock("#/api/open-hands-axios", () => ({
-  openHands: { get: mockGet },
+  openHands: { get: mockGet, post: mockPost },
 }));
 
 vi.mock("axios");
 
 describe("V1ConversationService", () => {
+  describe("sendMessage", () => {
+    beforeEach(() => {
+      vi.clearAllMocks();
+      (axios.post as Mock).mockResolvedValue({ data: { success: true } });
+    });
+
+    it("sends V1 messages to the runtime REST endpoint with session auth", async () => {
+      const protocol =
+        window.location.protocol === "https:" ? "https" : "http";
+
+      await V1ConversationService.sendMessage(
+        "conv-123",
+        {
+          role: "user",
+          content: [{ type: "text", text: "hello" }],
+        },
+        "https://claw-staging.alt.technology/dash/bright-lynx-18/runtime/60697/api/conversations/conv-123",
+        "session-key-123",
+      );
+
+      expect(axios.post).toHaveBeenCalledTimes(1);
+      const [url, payload, config] = (axios.post as Mock).mock.calls[0];
+      expect(url).toBe(
+        `${protocol}://claw-staging.alt.technology/dash/bright-lynx-18/runtime/60697/api/conversations/conv-123/events`,
+      );
+      expect(payload).toEqual({
+        role: "user",
+        content: [{ type: "text", text: "hello" }],
+      });
+      expect(config.headers).toMatchObject({
+        "X-Session-API-Key": "session-key-123",
+      });
+      expect(mockPost).not.toHaveBeenCalled();
+    });
+  });
+
   describe("readConversationFile", () => {
     it("uses default plan path when filePath is not provided", async () => {
       // Arrange

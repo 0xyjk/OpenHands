@@ -6,6 +6,7 @@ import svgr from "vite-plugin-svgr";
 import { reactRouter } from "@react-router/dev/vite";
 import { configDefaults } from "vitest/config";
 import tailwindcss from "@tailwindcss/vite";
+import { STATIC_ASSET_BASE_PATH } from "./base-path.config";
 
 export default defineConfig(({ mode }) => {
   const {
@@ -25,6 +26,7 @@ export default defineConfig(({ mode }) => {
   const FE_PORT = Number.parseInt(VITE_FRONTEND_PORT, 10);
 
   return {
+    base: STATIC_ASSET_BASE_PATH,
     plugins: [
       !process.env.VITEST && reactRouter(),
       viteTsconfigPaths(),

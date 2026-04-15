@@ -8,6 +8,7 @@ import { useUpdateConversationPublicFlag } from "./mutation/use-update-conversat
 import { displaySuccessToast } from "#/utils/custom-toast-handlers";
 import { I18nKey } from "#/i18n/declaration";
 import { useEventStore } from "#/stores/use-event-store";
+import { getAppUrl } from "#/utils/base-path";
 
 import { useActiveConversation } from "./query/use-active-conversation";
 import { useDownloadConversation } from "./use-download-conversation";
@@ -149,7 +150,7 @@ export function useConversationNameContextMenu({
 
   const shareUrl = React.useMemo(() => {
     if (conversationId) {
-      return `${window.location.origin}/shared/conversations/${conversationId}`;
+      return getAppUrl(`/shared/conversations/${conversationId}`);
     }
     return "";
   }, [conversationId]);

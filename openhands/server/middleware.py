@@ -15,12 +15,15 @@ from urllib.parse import urlparse
 from fastapi import Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request as StarletteRequest
 from starlette.responses import Response
 from starlette.types import ASGIApp
 
 from openhands.app_server.config import get_global_config
+from openhands.server.html import STATIC_ASSET_BASE_PATH
+from openhands.utils.url import normalize_base_path
 
 
 class LocalhostCORSMiddleware(CORSMiddleware):
@@ -68,7 +71,7 @@ class CacheControlMiddleware(BaseHTTPMiddleware):
         self, request: Request, call_next: RequestResponseEndpoint
     ) -> Response:
         response = await call_next(request)
-        if request.url.path.startswith('/assets'):
+        if request.url.path.startswith(f'{STATIC_ASSET_BASE_PATH}/assets'):
             # The content of the assets directory has fingerprinted file names so we cache aggressively
             response.headers['Cache-Control'] = 'public, max-age=2592000, immutable'
         else:
@@ -138,7 +141,36 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
     def is_rate_limited_request(self, request: StarletteRequest) -> bool:
-        if request.url.path.startswith('/assets'):
+        if request.url.path.startswith(STATIC_ASSET_BASE_PATH):
             return False
         # Put Other non rate limited checks here
         return True
+
+
+class RuntimeBasePathMiddleware:
+    def __init__(self, app: ASGIApp):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] not in ('http', 'websocket'):
+            await self.app(scope, receive, send)
+            return
+
+        headers = Headers(raw=scope.get('headers', []))
+        base_path = normalize_base_path(headers.get('x-openhands-base-path'))
+        path = scope.get('path', '')
+
+        if base_path == '/' or not path.startswith(base_path):
+            await self.app(scope, receive, send)
+            return
+
+        stripped_path = path[len(base_path) :] or '/'
+        if not stripped_path.startswith('/'):
+            stripped_path = f'/{stripped_path}'
+
+        new_scope = dict(scope)
+        new_scope['path'] = stripped_path
+        new_scope['raw_path'] = stripped_path.encode('utf-8')
+        new_scope['root_path'] = base_path
+
+        await self.app(new_scope, receive, send)

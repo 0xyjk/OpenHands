@@ -1,3 +1,5 @@
+import { withBasePath } from "./base-path";
+
 /**
  * Generates a URL to redirect to for OAuth authentication
  * @param identityProvider The identity provider to use (e.g., "github", "gitlab", "bitbucket", "azure_devops")
@@ -12,7 +14,7 @@ export const generateAuthUrl = (
   // Use HTTPS protocol unless the host is localhost
   const protocol =
     requestUrl.hostname === "localhost" ? requestUrl.protocol : "https:";
-  const redirectUri = `${protocol}//${requestUrl.host}/oauth/keycloak/callback`;
+  const redirectUri = `${protocol}//${requestUrl.host}${withBasePath("/oauth/keycloak/callback")}`;
 
   let finalAuthUrl: string;
 

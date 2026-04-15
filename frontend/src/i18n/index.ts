@@ -2,6 +2,7 @@ import i18n from "i18next";
 import Backend from "i18next-http-backend";
 import LanguageDetector from "i18next-browser-languagedetector";
 import { initReactI18next } from "react-i18next";
+import { STATIC_ASSET_BASE_PATH } from "../../base-path.config";
 
 export const AvailableLanguages = [
   { label: "English", value: "en" },
@@ -21,11 +22,29 @@ export const AvailableLanguages = [
   { label: "Українська", value: "uk" },
 ];
 
+const getRuntimeStaticAssetBasePath = (): string => {
+  const fallbackBasePath = STATIC_ASSET_BASE_PATH.replace(/\/+$/, "");
+
+  if (typeof window === "undefined") {
+    return fallbackBasePath;
+  }
+
+  const runtimeBasePath =
+    window.__OPENHANDS_RUNTIME__?.staticAssetBasePath?.trim() ||
+    fallbackBasePath;
+
+  return runtimeBasePath.replace(/\/+$/, "");
+};
+
 i18n
   .use(Backend)
   .use(LanguageDetector)
   .use(initReactI18next)
   .init({
+    backend: {
+      loadPath: () =>
+        `${getRuntimeStaticAssetBasePath()}/locales/{{lng}}/{{ns}}.json`,
+    },
     fallbackLng: "en",
     debug: import.meta.env.NODE_ENV === "development",
 

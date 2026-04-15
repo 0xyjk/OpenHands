@@ -43,11 +43,18 @@ class V1ConversationService {
   static async sendMessage(
     conversationId: string,
     message: V1SendMessageRequest,
+    conversationUrl: string | null | undefined,
+    sessionApiKey?: string | null,
   ): Promise<V1SendMessageResponse> {
-    const { data } = await openHands.post<V1SendMessageResponse>(
+    const url = this.buildRuntimeUrl(
+      conversationUrl,
       `/api/conversations/${conversationId}/events`,
-      message,
     );
+    const headers = buildSessionHeaders(sessionApiKey);
+
+    const { data } = await axios.post<V1SendMessageResponse>(url, message, {
+      headers,
+    });
 
     return data;
   }

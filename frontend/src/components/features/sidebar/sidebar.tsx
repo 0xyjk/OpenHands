@@ -14,10 +14,12 @@ import { useConfig } from "#/hooks/query/use-config";
 import { displayErrorToast } from "#/utils/custom-toast-handlers";
 import { I18nKey } from "#/i18n/declaration";
 import { cn } from "#/utils/utils";
+import { stripBasePath } from "#/utils/base-path";
 
 export function Sidebar() {
   const { t } = useTranslation();
   const { pathname } = useLocation();
+  const normalizedPathname = stripBasePath(pathname);
   const user = useGitUser();
   const { data: config } = useConfig();
   const {
@@ -33,7 +35,7 @@ export function Sidebar() {
     React.useState(false);
 
   React.useEffect(() => {
-    if (pathname === "/settings") {
+    if (normalizedPathname === "/settings") {
       setSettingsModalIsOpen(false);
     } else if (
       !isFetchingSettings &&
@@ -53,7 +55,7 @@ export function Sidebar() {
       setSettingsModalIsOpen(true);
     }
   }, [
-    pathname,
+    normalizedPathname,
     isFetchingSettings,
     settingsIsError,
     settingsError,
@@ -67,7 +69,7 @@ export function Sidebar() {
         aria-label={t(I18nKey.SIDEBAR$NAVIGATION_LABEL)}
         className={cn(
           "h-[54px] p-3 md:p-0 md:h-[40px] md:h-auto flex flex-row md:flex-col gap-1 bg-base md:w-[75px] md:min-w-[75px] sm:pt-0 sm:px-2 md:pt-[14px] md:px-0",
-          pathname === "/" && "md:pt-6.5 md:pb-3",
+          normalizedPathname === "/" && "md:pt-6.5 md:pb-3",
         )}
       >
         <nav className="flex flex-row md:flex-col items-center justify-between w-full h-auto md:w-auto md:h-full">

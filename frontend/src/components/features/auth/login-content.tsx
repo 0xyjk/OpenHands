@@ -13,6 +13,7 @@ import { TermsAndPrivacyNotice } from "#/components/shared/terms-and-privacy-not
 import { useRecaptcha } from "#/hooks/use-recaptcha";
 import { useConfig } from "#/hooks/query/use-config";
 import { displayErrorToast } from "#/utils/custom-toast-handlers";
+import { getAppUrl } from "#/utils/base-path";
 import { cn } from "#/utils/utils";
 import { ENABLE_PROJ_USER_JOURNEY } from "#/utils/feature-flags";
 import { LoginCTA } from "./login-cta";
@@ -82,8 +83,7 @@ export function LoginContent({
     trackLoginButtonClick({ provider });
 
     const url = new URL(redirectUrl);
-    const currentState =
-      url.searchParams.get("state") || window.location.origin;
+    const currentState = url.searchParams.get("state") || getAppUrl("/");
 
     // Build base state data
     let stateData: Record<string, string> = {

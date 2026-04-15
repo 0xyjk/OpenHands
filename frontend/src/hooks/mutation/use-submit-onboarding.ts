@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "react-router";
 import { displayErrorToast } from "#/utils/custom-toast-handlers";
+import { withBasePath } from "#/utils/base-path";
 
 type SubmitOnboardingArgs = {
   selections: Record<string, string | string[]>;
@@ -30,7 +31,7 @@ export const useSubmitOnboarding = () => {
     },
     onError: (error) => {
       displayErrorToast(error.message);
-      window.location.href = "/";
+      window.location.href = withBasePath("/");
     },
   });
 };

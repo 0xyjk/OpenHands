@@ -9,6 +9,7 @@ import { Provider } from "#/types/settings";
 import { Conversation } from "#/api/open-hands.types";
 import ConversationService from "#/api/conversation-service/conversation-service.api";
 import { renderConversationStartingToast } from "#/components/shared/conversation-toast";
+import { getSocketIoPath } from "#/utils/base-path";
 
 interface ConversationData {
   conversationId: string;
@@ -162,7 +163,7 @@ export const useCreateConversationAndSubscribeMultiple = () => {
               baseUrl =
                 (import.meta.env.VITE_BACKEND_BASE_URL as string | undefined) ||
                 window?.location.host;
-              socketPath = "/socket.io";
+              socketPath = getSocketIoPath();
             }
 
             // Store conversation data for polling and eventual subscription

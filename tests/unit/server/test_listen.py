@@ -1,4 +1,8 @@
+from contextlib import asynccontextmanager
 from unittest.mock import patch
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from openhands.core.config import OpenHandsConfig
 
@@ -13,6 +17,7 @@ class MockStaticFiles:
 with (
     patch('fastapi.staticfiles.StaticFiles', MockStaticFiles),
 ):
+    import openhands.server.listen as listen_module
     from openhands.server.file_config import (
         is_extension_allowed,
         load_file_upload_config,
@@ -74,3 +79,20 @@ def test_is_extension_allowed_wildcard():
         assert is_extension_allowed('file.pdf')
         assert is_extension_allowed('file.doc')
         assert is_extension_allowed('file')
+
+
+def test_root_app_runs_base_app_lifespan(monkeypatch):
+    events: list[str] = []
+
+    @asynccontextmanager
+    async def fake_lifespan(app: FastAPI):
+        events.append('enter')
+        yield
+        events.append('exit')
+
+    monkeypatch.setattr(listen_module.base_app.router, 'lifespan_context', fake_lifespan)
+
+    with TestClient(listen_module.app):
+        assert events == ['enter']
+
+    assert events == ['enter', 'exit']

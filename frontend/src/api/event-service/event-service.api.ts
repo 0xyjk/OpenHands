@@ -65,7 +65,25 @@ class EventService {
   }
 
   // V1 conversations — App Server REST endpoint
-  static async searchEventsV1(conversationId: string, limit = 100) {
+  static async searchEventsV1(
+    conversationId: string,
+    limit = 100,
+    conversationUrl?: string | null,
+    sessionApiKey?: string | null,
+  ) {
+    if (conversationUrl) {
+      const runtimeUrl = buildHttpBaseUrl(conversationUrl);
+      const headers = buildSessionHeaders(sessionApiKey);
+      const { data } = await axios.get<{
+        items: OpenHandsEvent[];
+      }>(`${runtimeUrl}/api/conversations/${conversationId}/events/search`, {
+        params: { limit },
+        headers,
+      });
+
+      return data.items;
+    }
+
     const { data } = await openHands.get<{
       items: OpenHandsEvent[];
     }>(`/api/v1/conversation/${conversationId}/events/search`, {

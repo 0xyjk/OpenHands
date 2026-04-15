@@ -22,6 +22,7 @@ import { useMe } from "#/hooks/query/use-me";
 import { useOrgTypeAndAccess } from "#/hooks/use-org-type-and-access";
 import { useConfig } from "#/hooks/query/use-config";
 import { OrgWideSettingsBadge } from "#/components/features/settings/org-wide-settings-badge";
+import { stripBasePath, withBasePath } from "#/utils/base-path";
 
 const SAAS_ONLY_PATHS = [
   "/settings/user",
@@ -34,7 +35,7 @@ const SAAS_ONLY_PATHS = [
 
 export const clientLoader = async ({ request }: Route.ClientLoaderArgs) => {
   const url = new URL(request.url);
-  const { pathname } = url;
+  const pathname = stripBasePath(url.pathname);
 
   // Step 1: Get config first (needed for all checks, no user data required)
   const config = await queryClient.fetchQuery<WebClientConfig>({
@@ -48,7 +49,7 @@ export const clientLoader = async ({ request }: Route.ClientLoaderArgs) => {
 
   // Step 2: Check SAAS_ONLY_PATHS for OSS mode (no user data required)
   if (!isSaas && SAAS_ONLY_PATHS.includes(pathname)) {
-    return redirect("/settings");
+    return redirect(withBasePath("/settings"));
   }
 
   // Step 3: Check feature flag-based hiding and redirect IMMEDIATELY (no user data required)
@@ -93,7 +94,7 @@ export const clientLoader = async ({ request }: Route.ClientLoaderArgs) => {
       ) {
         if (isSaas) {
           const fallbackPath = getFirstAvailablePath(isSaas, featureFlags);
-          return redirect(fallbackPath ?? "/settings");
+          return redirect(withBasePath(fallbackPath ?? "/settings"));
         }
       }
     }
@@ -111,7 +112,7 @@ export const clientLoader = async ({ request }: Route.ClientLoaderArgs) => {
         !rolePermissions[role].includes(requiredPermission) ||
         isPersonalOrg
       ) {
-        return redirect("/settings");
+        return redirect(withBasePath("/settings"));
       }
     }
   }
@@ -127,10 +128,11 @@ function SettingsScreen() {
   const { data: me } = useMe();
   const { data: config } = useConfig();
   const { isTeamOrg } = useOrgTypeAndAccess();
+  const normalizedPathname = stripBasePath(location.pathname);
 
   // Determine if we should show the org-wide settings badge
   // Only show for Admin/Owner roles on the LLM settings page in team orgs
-  const isLlmSettingsPage = location.pathname === "/settings";
+  const isLlmSettingsPage = normalizedPathname === "/settings";
   const isAdminOrOwner = me?.role === "admin" || me?.role === "owner";
   const isSaasMode = config?.app_mode === "saas";
   const shouldShowOrgWideBadge =
@@ -140,7 +142,7 @@ function SettingsScreen() {
   const currentSectionTitle = useMemo(() => {
     // Find the current item from rendered items
     const currentRenderedItem = navItems.find(
-      (item) => item.type === "item" && item.item.to === location.pathname,
+      (item) => item.type === "item" && item.item.to === normalizedPathname,
     );
     if (currentRenderedItem && currentRenderedItem.type === "item") {
       return currentRenderedItem.item.text;
@@ -150,9 +152,9 @@ function SettingsScreen() {
     return firstItem && firstItem.type === "item"
       ? firstItem.item.text
       : "SETTINGS$TITLE";
-  }, [navItems, location.pathname]);
+  }, [navItems, normalizedPathname]);
 
-  const routeHandle = matches.find((m) => m.pathname === location.pathname)
+  const routeHandle = matches.find((m) => m.pathname === normalizedPathname)
     ?.handle as { hideTitle?: boolean } | undefined;
   const shouldHideTitle = routeHandle?.hideTitle === true;
 

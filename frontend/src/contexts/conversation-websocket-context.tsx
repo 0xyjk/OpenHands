@@ -9,7 +9,6 @@ import React, {
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { usePostHog } from "posthog-js/react";
-import { useWebSocket, WebSocketHookOptions } from "#/hooks/use-websocket";
 import { useEventStore } from "#/stores/use-event-store";
 import { useErrorMessageStore } from "#/stores/error-message-store";
 import { useOptimisticUserMessageStore } from "#/stores/optimistic-user-message-store";
@@ -38,13 +37,13 @@ import type {
   ServerErrorEvent,
 } from "#/types/v1/core/events/conversation-state-event";
 import { handleActionEventCacheInvalidation } from "#/utils/cache-utils";
-import { buildWebSocketUrl } from "#/utils/websocket-url";
 import type {
   V1AppConversation,
   V1SendMessageRequest,
 } from "#/api/conversation-service/v1-conversation-service.types";
 import EventService from "#/api/event-service/event-service.api";
 import PendingMessageService from "#/api/pending-message-service/pending-message-service.api";
+import V1ConversationService from "#/api/conversation-service/v1-conversation-service.api";
 import { useConversationStore } from "#/stores/conversation-store";
 import { isBudgetOrCreditError, trackError } from "#/utils/error-handler";
 import { useTracking } from "#/hooks/use-tracking";
@@ -53,6 +52,8 @@ import useMetricsStore from "#/stores/metrics-store";
 import { I18nKey } from "#/i18n/declaration";
 import { useConversationHistory } from "#/hooks/query/use-conversation-history";
 import { setConversationState } from "#/utils/conversation-local-storage";
+
+const EVENT_POLL_INTERVAL_MS = 3000;
 
 // eslint-disable-next-line @typescript-eslint/naming-convention
 export type V1_WebSocketConnectionState =
@@ -114,21 +115,11 @@ export function ConversationWebSocketProvider({
   const [isLoadingHistoryMain, setIsLoadingHistoryMain] = useState(true);
   const [isLoadingHistoryPlanning, setIsLoadingHistoryPlanning] =
     useState(true);
-  const [expectedEventCountMain, setExpectedEventCountMain] = useState<
-    number | null
-  >(null);
-  const [expectedEventCountPlanning, setExpectedEventCountPlanning] = useState<
-    number | null
-  >(null);
 
   const { setPlanContent } = useConversationStore();
 
   // Hook for reading conversation file
   const { mutate: readConversationFile } = useReadConversationFile();
-
-  // Separate received event count tracking per connection
-  const receivedEventCountRefMain = useRef(0);
-  const receivedEventCountRefPlanning = useRef(0);
 
   // Track the latest PlanningFileEditorObservation for Plan.md during history replay
   const latestPlanningFileEventRef = useRef<{
@@ -189,42 +180,10 @@ export function ConversationWebSocketProvider({
     [],
   );
 
-  // Build WebSocket URL from props
-  // Only build URL if we have both conversationId and conversationUrl
-  // This prevents connection attempts during task polling phase
-  const wsUrl = useMemo(() => {
-    // Don't attempt connection if we're missing required data
-    if (!conversationId || !conversationUrl) {
-      return null;
-    }
-    return buildWebSocketUrl(conversationId, conversationUrl);
-  }, [conversationId, conversationUrl]);
-
-  const planningAgentWsUrl = useMemo(() => {
-    if (!subConversations?.length) {
-      return null;
-    }
-
-    // Currently, there is only one sub-conversation and it uses the planning agent.
-    const planningAgentConversation = subConversations[0];
-
-    if (
-      !planningAgentConversation?.id ||
-      !planningAgentConversation.conversation_url
-    ) {
-      return null;
-    }
-
-    return buildWebSocketUrl(
-      planningAgentConversation.id,
-      planningAgentConversation.conversation_url,
-    );
-  }, [subConversations]);
-
   // Merged connection state - reflects combined status of both connections
   const connectionState = useMemo<V1_WebSocketConnectionState>(() => {
     // If planning agent connection doesn't exist, use main connection state
-    if (!planningAgentWsUrl) {
+    if (!subConversationIds?.length) {
       return mainConnectionState;
     }
 
@@ -259,31 +218,7 @@ export function ConversationWebSocketProvider({
 
     // Default to closed if states don't match expected patterns
     return "CLOSED";
-  }, [mainConnectionState, planningConnectionState, planningAgentWsUrl]);
-
-  useEffect(() => {
-    if (
-      expectedEventCountMain !== null &&
-      receivedEventCountRefMain.current >= expectedEventCountMain &&
-      isLoadingHistoryMain
-    ) {
-      setIsLoadingHistoryMain(false);
-    }
-  }, [expectedEventCountMain, isLoadingHistoryMain, receivedEventCountRefMain]);
-
-  useEffect(() => {
-    if (
-      expectedEventCountPlanning !== null &&
-      receivedEventCountRefPlanning.current >= expectedEventCountPlanning &&
-      isLoadingHistoryPlanning
-    ) {
-      setIsLoadingHistoryPlanning(false);
-    }
-  }, [
-    expectedEventCountPlanning,
-    isLoadingHistoryPlanning,
-    receivedEventCountRefPlanning,
-  ]);
+  }, [mainConnectionState, planningConnectionState, subConversationIds]);
 
   // Call API once after history loading completes if we tracked any PlanningFileEditorObservation events
   useEffect(() => {
@@ -315,8 +250,6 @@ export function ConversationWebSocketProvider({
   useEffect(() => {
     hasConnectedRefMain.current = false;
     setIsLoadingHistoryPlanning(!!subConversationIds?.length);
-    setExpectedEventCountPlanning(null);
-    receivedEventCountRefPlanning.current = 0;
     // Reset the tracked event ref when sub-conversations change
     latestPlanningFileEventRef.current = null;
   }, [subConversationIds]);
@@ -331,8 +264,6 @@ export function ConversationWebSocketProvider({
   useEffect(() => {
     hasConnectedRefPlanning.current = false;
     setIsLoadingHistoryMain(true);
-    setExpectedEventCountMain(null);
-    receivedEventCountRefMain.current = 0;
     // Reset the tracked event ref when conversation changes
     latestPlanningFileEventRef.current = null;
   }, [conversationId]);
@@ -357,19 +288,6 @@ export function ConversationWebSocketProvider({
     (messageEvent: MessageEvent) => {
       try {
         const event = JSON.parse(messageEvent.data);
-
-        // Track received events for history loading (count ALL events from WebSocket)
-        // Always count when loading, even if we don't have the expected count yet
-        if (isLoadingHistoryMain) {
-          receivedEventCountRefMain.current += 1;
-
-          if (
-            expectedEventCountMain !== null &&
-            receivedEventCountRefMain.current >= expectedEventCountMain
-          ) {
-            setIsLoadingHistoryMain(false);
-          }
-        }
 
         // Use type guard to validate v1 event structure
         if (isV1Event(event)) {
@@ -489,8 +407,6 @@ export function ConversationWebSocketProvider({
     },
     [
       addEvent,
-      isLoadingHistoryMain,
-      expectedEventCountMain,
       setErrorMessage,
       removeErrorMessage,
       removeOptimisticUserMessage,
@@ -509,19 +425,6 @@ export function ConversationWebSocketProvider({
     (messageEvent: MessageEvent) => {
       try {
         const event = JSON.parse(messageEvent.data);
-
-        // Track received events for history loading (count ALL events from WebSocket)
-        // Always count when loading, even if we don't have the expected count yet
-        if (isLoadingHistoryPlanning) {
-          receivedEventCountRefPlanning.current += 1;
-
-          if (
-            expectedEventCountPlanning !== null &&
-            receivedEventCountRefPlanning.current >= expectedEventCountPlanning
-          ) {
-            setIsLoadingHistoryPlanning(false);
-          }
-        }
 
         // Use type guard to validate v1 event structure
         if (isV1Event(event)) {
@@ -669,8 +572,6 @@ export function ConversationWebSocketProvider({
     },
     [
       addEvent,
-      isLoadingHistoryPlanning,
-      expectedEventCountPlanning,
       setErrorMessage,
       removeErrorMessage,
       removeOptimisticUserMessage,
@@ -688,171 +589,159 @@ export function ConversationWebSocketProvider({
     ],
   );
 
-  // Separate WebSocket options for main connection
-  const mainWebsocketOptions: WebSocketHookOptions = useMemo(() => {
-    const queryParams: Record<string, string | boolean> = {
-      resend_all: true,
-    };
-
-    // Add session_api_key if available
-    if (sessionApiKey) {
-      queryParams.session_api_key = sessionApiKey;
+  useEffect(() => {
+    if (!conversationId || !conversationUrl) {
+      setMainConnectionState("CONNECTING");
+      return undefined;
     }
 
-    return {
-      queryParams,
-      reconnect: { enabled: true },
-      onOpen: async () => {
-        setMainConnectionState("OPEN");
-        hasConnectedRefMain.current = true; // Mark that we've successfully connected
-        removeErrorMessage(); // Clear any previous error messages on successful connection
+    let cancelled = false;
 
-        // Fetch expected event count for history loading detection
-        if (conversationId && conversationUrl) {
-          try {
-            const count = await EventService.getEventCount(
-              conversationId,
-              conversationUrl,
-              sessionApiKey,
-            );
-            setExpectedEventCountMain(count);
-
-            // If no events expected, mark as loaded immediately
-            if (count === 0) {
-              setIsLoadingHistoryMain(false);
-            }
-          } catch (error) {
-            // Fall back to marking as loaded to avoid infinite loading state
-            setIsLoadingHistoryMain(false);
-          }
+    const pollMainConversation = async () => {
+      try {
+        const events = await EventService.searchEventsV1(
+          conversationId,
+          100,
+          conversationUrl,
+          sessionApiKey,
+        );
+        if (cancelled) {
+          return;
         }
-      },
-      onClose: () => {
+
+        for (const event of events) {
+          handleMainMessage({
+            data: JSON.stringify(event),
+          } as MessageEvent);
+        }
+
+        setMainConnectionState("OPEN");
+        hasConnectedRefMain.current = true;
+        removeErrorMessage();
+        setIsLoadingHistoryMain(false);
+      } catch {
+        if (cancelled) {
+          return;
+        }
+
         setMainConnectionState("CLOSED");
-        // Recovery is handled by useSandboxRecovery on tab focus/page refresh
-        // No error message needed - silent recovery provides better UX
-      },
-      onError: () => {
-        setMainConnectionState("CLOSED");
-        // Only show error message if we've previously connected successfully
         if (hasConnectedRefMain.current) {
           setErrorMessage("Failed to connect to server");
         }
-      },
-      onMessage: handleMainMessage,
+      }
+    };
+
+    pollMainConversation();
+    const intervalId = window.setInterval(() => {
+      pollMainConversation();
+    }, EVENT_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
     };
   }, [
-    handleMainMessage,
-    setErrorMessage,
-    removeErrorMessage,
-    sessionApiKey,
     conversationId,
     conversationUrl,
+    handleMainMessage,
+    removeErrorMessage,
+    setErrorMessage,
   ]);
 
-  // Separate WebSocket options for planning agent connection
-  const planningWebsocketOptions: WebSocketHookOptions = useMemo(() => {
-    const queryParams: Record<string, string | boolean> = {
-      resend_all: true,
-    };
-
-    // Add session_api_key if available
-    if (sessionApiKey) {
-      queryParams.session_api_key = sessionApiKey;
+  useEffect(() => {
+    const planningAgentConversation = subConversations?.[0];
+    if (
+      !planningAgentConversation?.id ||
+      !planningAgentConversation.conversation_url
+    ) {
+      setPlanningConnectionState("CLOSED");
+      setIsLoadingHistoryPlanning(false);
+      return undefined;
     }
 
-    const planningAgentConversation = subConversations?.[0];
+    let cancelled = false;
 
-    return {
-      queryParams,
-      reconnect: { enabled: true },
-      onOpen: async () => {
-        setPlanningConnectionState("OPEN");
-        hasConnectedRefPlanning.current = true; // Mark that we've successfully connected
-        removeErrorMessage(); // Clear any previous error messages on successful connection
-
-        // Fetch expected event count for history loading detection
-        if (
-          planningAgentConversation?.id &&
-          planningAgentConversation.conversation_url
-        ) {
-          try {
-            const count = await EventService.getEventCount(
-              planningAgentConversation.id,
-              planningAgentConversation.conversation_url,
-              planningAgentConversation.session_api_key,
-            );
-            setExpectedEventCountPlanning(count);
-
-            // If no events expected, mark as loaded immediately
-            if (count === 0) {
-              setIsLoadingHistoryPlanning(false);
-            }
-          } catch (error) {
-            // Fall back to marking as loaded to avoid infinite loading state
-            setIsLoadingHistoryPlanning(false);
-          }
+    const pollPlanningConversation = async () => {
+      try {
+        const events = await EventService.searchEventsV1(
+          planningAgentConversation.id,
+          100,
+          planningAgentConversation.conversation_url,
+          planningAgentConversation.session_api_key,
+        );
+        if (cancelled) {
+          return;
         }
-      },
-      onClose: () => {
+
+        for (const event of events) {
+          handlePlanningMessage({
+            data: JSON.stringify(event),
+          } as MessageEvent);
+        }
+
+        setPlanningConnectionState("OPEN");
+        hasConnectedRefPlanning.current = true;
+        removeErrorMessage();
+        setIsLoadingHistoryPlanning(false);
+      } catch {
+        if (cancelled) {
+          return;
+        }
+
         setPlanningConnectionState("CLOSED");
-        // Recovery is handled by useSandboxRecovery on tab focus/page refresh
-        // No error message needed - silent recovery provides better UX
-      },
-      onError: () => {
-        setPlanningConnectionState("CLOSED");
-        // Only show error message if we've previously connected successfully
         if (hasConnectedRefPlanning.current) {
           setErrorMessage("Failed to connect to server");
         }
-      },
-      onMessage: handlePlanningMessage,
+      }
+    };
+
+    pollPlanningConversation();
+    const intervalId = window.setInterval(() => {
+      pollPlanningConversation();
+    }, EVENT_POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
     };
   }, [
-    handlePlanningMessage,
-    setErrorMessage,
-    removeErrorMessage,
-    sessionApiKey,
     subConversations,
+    handlePlanningMessage,
+    removeErrorMessage,
+    setErrorMessage,
   ]);
 
-  // Only attempt WebSocket connection when we have a valid URL
-  // This prevents connection attempts during task polling phase
-  const websocketUrl = wsUrl;
-  const { socket: mainSocket } = useWebSocket(
-    websocketUrl || "",
-    mainWebsocketOptions,
-  );
-
-  const { socket: planningAgentSocket } = useWebSocket(
-    planningAgentWsUrl || "",
-    planningWebsocketOptions,
-  );
-
-  // V1 send message function via WebSocket
-  // Falls back to REST API queue when WebSocket is not connected
+  // V1 send message function via runtime REST.
+  // Falls back to server-side queue only when the runtime URL is not ready.
   const sendMessage = useCallback(
     async (message: V1SendMessageRequest): Promise<SendMessageResult> => {
       const currentMode = useConversationStore.getState().conversationMode;
-      const currentSocket =
-        currentMode === "plan" ? planningAgentSocket : mainSocket;
+      const planningAgentConversation = subConversations?.[0];
+      const activeConversationId =
+        currentMode === "plan"
+          ? (planningAgentConversation?.id ?? conversationId)
+          : conversationId;
+      const activeConversationUrl =
+        currentMode === "plan"
+          ? (planningAgentConversation?.conversation_url ?? conversationUrl)
+          : conversationUrl;
+      const activeSessionApiKey =
+        currentMode === "plan"
+          ? (planningAgentConversation?.session_api_key ?? sessionApiKey)
+          : sessionApiKey;
 
-      if (!currentSocket || currentSocket.readyState !== WebSocket.OPEN) {
-        // WebSocket not connected - queue message via REST API
-        // Message will be delivered automatically when conversation becomes ready
-        if (!conversationId) {
-          const error = new Error("No conversation ID available");
-          setErrorMessage(error.message);
-          throw error;
-        }
+      if (!activeConversationId) {
+        const error = new Error("No conversation ID available");
+        setErrorMessage(error.message);
+        throw error;
+      }
 
+      if (!activeConversationUrl) {
         try {
-          await PendingMessageService.queueMessage(conversationId, {
+          await PendingMessageService.queueMessage(activeConversationId, {
             role: "user",
             content: message.content,
           });
-          // Message queued successfully - it will be delivered when ready
-          // Return queued: true so caller knows not to show optimistic UI
           return { queued: true };
         } catch (error) {
           const errorMessage =
@@ -865,8 +754,12 @@ export function ConversationWebSocketProvider({
       }
 
       try {
-        // Send message through WebSocket as JSON
-        currentSocket.send(JSON.stringify(message));
+        await V1ConversationService.sendMessage(
+          activeConversationId,
+          message,
+          activeConversationUrl,
+          activeSessionApiKey,
+        );
         return { queued: false };
       } catch (error) {
         const errorMessage =
@@ -875,66 +768,14 @@ export function ConversationWebSocketProvider({
         throw error;
       }
     },
-    [mainSocket, planningAgentSocket, setErrorMessage, conversationId],
+    [
+      subConversations,
+      setErrorMessage,
+      conversationId,
+      conversationUrl,
+      sessionApiKey,
+    ],
   );
-
-  // Track main socket state changes
-  useEffect(() => {
-    // Only process socket updates if we have a valid URL and socket
-    if (mainSocket && wsUrl) {
-      // Update state based on socket readyState
-      const updateState = () => {
-        switch (mainSocket.readyState) {
-          case WebSocket.CONNECTING:
-            setMainConnectionState("CONNECTING");
-            break;
-          case WebSocket.OPEN:
-            setMainConnectionState("OPEN");
-            break;
-          case WebSocket.CLOSING:
-            setMainConnectionState("CLOSING");
-            break;
-          case WebSocket.CLOSED:
-            setMainConnectionState("CLOSED");
-            break;
-          default:
-            setMainConnectionState("CLOSED");
-            break;
-        }
-      };
-
-      updateState();
-    }
-  }, [mainSocket, wsUrl]);
-
-  // Track planning agent socket state changes
-  useEffect(() => {
-    // Only process socket updates if we have a valid URL and socket
-    if (planningAgentSocket && planningAgentWsUrl) {
-      // Update state based on socket readyState
-      const updateState = () => {
-        switch (planningAgentSocket.readyState) {
-          case WebSocket.CONNECTING:
-            setPlanningConnectionState("CONNECTING");
-            break;
-          case WebSocket.OPEN:
-            setPlanningConnectionState("OPEN");
-            break;
-          case WebSocket.CLOSING:
-            setPlanningConnectionState("CLOSING");
-            break;
-          case WebSocket.CLOSED:
-            setPlanningConnectionState("CLOSED");
-            break;
-          default:
-            setPlanningConnectionState("CLOSED");
-            break;
-        }
-      };
-
-      updateState();
-    }
-  }, [planningAgentSocket, planningAgentWsUrl]);
 
   const contextValue = useMemo(
     () => ({ connectionState, sendMessage, isLoadingHistory }),

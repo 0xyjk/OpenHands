@@ -5,6 +5,7 @@ import { useIsAuthed } from "#/hooks/query/use-is-authed";
 import { LoginCTA } from "#/components/features/auth/login-cta";
 import { I18nKey } from "#/i18n/declaration";
 import { H1 } from "#/ui/typography";
+import { withBasePath } from "#/utils/base-path";
 import { ENABLE_PROJ_USER_JOURNEY } from "#/utils/feature-flags";
 
 export default function DeviceVerify() {
@@ -26,14 +27,17 @@ export default function DeviceVerify() {
       setIsProcessing(true);
 
       // Call the backend API endpoint to process device verification
-      const response = await fetch("/oauth/device/verify-authenticated", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
+      const response = await fetch(
+        withBasePath("/oauth/device/verify-authenticated"),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: `user_code=${encodeURIComponent(code)}`,
+          credentials: "include", // Include cookies for authentication
         },
-        body: `user_code=${encodeURIComponent(code)}`,
-        credentials: "include", // Include cookies for authentication
-      });
+      );
 
       if (response.ok) {
         // Show success message

@@ -1,7 +1,8 @@
 import axios, { AxiosError, AxiosResponse } from "axios";
+import { getApiBaseUrl, withBasePath } from "#/utils/base-path";
 
 export const openHands = axios.create({
-  baseURL: `${window.location.protocol}//${import.meta.env.VITE_BACKEND_BASE_URL || window?.location.host}`,
+  baseURL: getApiBaseUrl(),
 });
 
 // Helper function to check if a response contains an email verification error
@@ -49,7 +50,7 @@ openHands.interceptors.response.use(
       error.response?.status === 403 &&
       checkForEmailVerificationError(error.response?.data)
     ) {
-      if (window.location.pathname !== "/settings/user") {
+      if (window.location.pathname !== withBasePath("/settings/user")) {
         window.location.reload();
       }
     }
